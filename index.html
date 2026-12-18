@@ -40,7 +40,7 @@
   .iw{position:relative;display:inline-block;max-width:100%;line-height:0;vertical-align:top}
   .iw>img:first-child{max-width:100%;max-height:68vh;width:auto;height:auto;background:#fff;border:1px solid #ddd}
   .ovl{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
-  .layerB{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;mix-blend-mode:multiply;pointer-events:none}
+  .layerB{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;mix-blend-mode:multiply;pointer-events:auto;touch-action:none;cursor:grab;transform-origin:50% 50%}
   .pin{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:var(--gold);color:#fff;font-size:12px;line-height:22px;text-align:center;font-weight:bold;box-shadow:0 0 0 2px #fff;pointer-events:none}
   .pin.pend{background:var(--accent);animation:pl 1s infinite}
   @keyframes pl{50%{opacity:.4}}
@@ -70,6 +70,21 @@
   ol.pts li{margin:6px 0}
   table.seq{border-collapse:collapse;width:100%;font-size:13px}
   table.seq td{border-bottom:1px solid #eee;padding:4px}
+  #crp,#cam{position:fixed;inset:0;background:#111;z-index:35;display:flex;flex-direction:column}
+  .crph{padding:8px 12px;color:#fff;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .crpc{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  #crpv{touch-action:none;display:block}
+  .crpb{padding:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;background:#222}
+  #cam video{max-width:100%;max-height:100%}
+  #lb{position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:38;overflow:auto;text-align:center}
+  #lb img{max-width:100%;max-height:100vh;cursor:zoom-in}
+  #lb img.big{max-width:none;max-height:none;width:250%;cursor:zoom-out}
+  .adj{background:#faf6ea;border-radius:8px;padding:8px;margin:6px 0}
+  .adj label{display:flex;align-items:center;gap:6px;font-size:12px}
+  .adj input[type=range]{flex:1}
+  .rph{display:inline-block;position:relative;margin:4px 8px 4px 0}
+  .rph img{width:72px;height:96px;object-fit:cover;border:1px solid #ccc;cursor:zoom-in;background:#eee}
+  .rph button{position:absolute;right:-6px;top:-6px;border:0;border-radius:50%;width:20px;height:20px;background:#555;color:#fff;font-size:12px;cursor:pointer;line-height:20px;padding:0}
 </style>
 </head>
 <body>
@@ -97,6 +112,9 @@
 
 <div id="busy" class="hide">よみこみちゅう…</div>
 <div id="dlg" class="hide"></div>
+<div id="crp" class="hide"></div>
+<div id="cam" class="hide"></div>
+<div id="lb" class="hide"></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -116,10 +134,10 @@
       const o={id,date:Date.now(),title:String(m.title||'お手本').slice(0,60),imageId,thumb:m.thumb||'',config:m.config||{lines:1,per:4,dir:'v',start:0,end:100},points:[]}; await put('models',o); return o; },
     async updateModel(id,patch){ const o=await get('models',id); if(!o) return {ok:false}; Object.assign(o,pick(patch,['title','config','points'])); await put('models',o); return {ok:true}; },
     async deleteModel(id){ const m=await get('models',id); if(!m) return {ok:false};
-      for(const w of (await getAll('works')).filter(w=>w.modelId===id)){ await del('images',w.imageId); if(w.overlayId) await del('images',w.overlayId); await del('works',w.id); }
+      for(const w of (await getAll('works')).filter(w=>w.modelId===id)){ await del('images',w.imageId); if(w.overlayId) await del('images',w.overlayId); for(const p of (w.resultPhotos||[])) await del('images',p.id); await del('works',w.id); }
       await del('images',m.imageId); await del('models',id); return {ok:true}; },
     async saveWork(w){ const id=uuid(), imageId=uuid(); await put('images',{id:imageId,data:w.imageData});
-      const o={id,date:Date.now(),user:String(w.user||'').slice(0,20),modelId:w.modelId,label:String(w.label||'').slice(0,40),imageId,thumb:w.thumb||'',overlayId:'',config:w.config||{},charComments:[],summary:'',rating:0,status:'練習',submitDate:0,result:''}; await put('works',o); return o; },
+      const o={id,date:Date.now(),user:String(w.user||'').slice(0,20),modelId:w.modelId,label:String(w.label||'').slice(0,40),imageId,thumb:w.thumb||'',overlayId:'',config:w.config||{},charComments:[],summary:'',rating:0,status:'練習',submitDate:0,result:'',resultPhotos:[]}; await put('works',o); return o; },
     async updateWork(id,patch){ const o=await get('works',id); if(!o) return {ok:false};
       Object.assign(o,pick(patch,['label','config','charComments','summary','rating','status','result']));
       if('overlayData' in patch){ if(o.overlayId) await del('images',o.overlayId); if(patch.overlayData){ o.overlayId=uuid(); await put('images',{id:o.overlayId,data:patch.overlayData}); } else o.overlayId=''; }
@@ -127,7 +145,17 @@
       if(patch.status==='練習') o.submitDate=0;
       o.summary=String(o.summary||'').slice(0,2000); o.result=String(o.result||'').slice(0,500);
       await put('works',o); return {ok:true,overlayId:o.overlayId||'',status:o.status,submitDate:o.submitDate||0}; },
-    async deleteWork(id){ const o=await get('works',id); if(!o) return {ok:false}; await del('images',o.imageId); if(o.overlayId) await del('images',o.overlayId); await del('works',id); return {ok:true}; }
+    async replaceImage(kind,id,p){ const st=kind==='model'?'models':'works', o=await get(st,id); if(!o) return {ok:false};
+      await put('images',{id:o.imageId,data:p.imageData}); o.thumb=p.thumb||o.thumb;
+      if(kind==='work' && o.overlayId && ('overlayData' in p)){ if(p.overlayData) await put('images',{id:o.overlayId,data:p.overlayData}); else { await del('images',o.overlayId); o.overlayId=''; } }
+      if(kind==='model' && p.points) o.points=p.points;
+      await put(st,o); return {ok:true}; },
+    async addResultPhoto(id,p){ const o=await get('works',id); if(!o) throw new Error('作品が見つかりません'); const pid=uuid();
+      await put('images',{id:pid,data:p.imageData}); o.resultPhotos=(o.resultPhotos||[]).concat([{id:pid,thumb:p.thumb||''}]); await put('works',o); return o.resultPhotos; },
+    async removeResultPhoto(id,pid){ const o=await get('works',id); if(!o) throw new Error('作品が見つかりません'); await del('images',pid);
+      o.resultPhotos=(o.resultPhotos||[]).filter(x=>x.id!==pid); await put('works',o); return o.resultPhotos; },
+    async deleteWork(id){ const o=await get('works',id); if(!o) return {ok:false}; await del('images',o.imageId); if(o.overlayId) await del('images',o.overlayId);
+      for(const p of (o.resultPhotos||[])) await del('images',p.id); await del('works',id); return {ok:true}; }
   };
   function runner(ok,ng){ const r={ withSuccessHandler:f=>runner(f,ng), withFailureHandler:f=>runner(ok,f) };
     Object.keys(API).forEach(k=>{ r[k]=(...a)=>{ Promise.resolve().then(()=>API[k](...a)).then(v=>ok&&ok(v),e=>ng&&ng(e)); }; }); return r; }
@@ -157,7 +185,7 @@
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const S = { user:'', models:[], works:[], model:null, work:null, sub:'compare', homeTab:'models',
-  cmp:{ a:'model', b:'model', mode:'side', pins:true, ov:true, op:60, sc:100, dx:0, dy:0 },
+  cmp:{ a:'model', b:'model', mode:'side', pins:true, ov:true, op:60, sc:100, dx:0, dy:0, rt:0 },
   cache:{}, imgs:{}, thumbs:{}, pend:null };
 const SUBS = [['compare','くらべる'],['draw','手書き'],['chars','一文字ずつ'],['points','ポイント'],['hist','りれき']];
 
@@ -196,15 +224,114 @@ function fillImgs(root){
     getData(id).then(u => { im.src = u; }).catch(()=>{});
   });
 }
-function pickFile(){ return new Promise(ok => { const i=document.createElement('input'); i.type='file'; i.accept='image/*'; i.onchange=()=>ok(i.files[0]||null); i.click(); }); }
 function readImage(file){ return new Promise((ok, ng) => { const u=URL.createObjectURL(file); const im=new Image(); im.onload=()=>{URL.revokeObjectURL(u); ok(im);}; im.onerror=ng; im.src=u; }); }
-async function shrink(file){
-  const im = await readImage(file);
-  const f = max => { const k=Math.min(1, max/Math.max(im.naturalWidth, im.naturalHeight)); const c=document.createElement('canvas'); c.width=Math.round(im.naturalWidth*k); c.height=Math.round(im.naturalHeight*k); const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(im,0,0,c.width,c.height); return c; };
-  const data = f(1800).toDataURL('image/jpeg', 0.85);
-  const tc = f(240); let thumb='', q=0.6;
-  while(q>0.2){ thumb = tc.toDataURL('image/jpeg', q); if(thumb.length < 40000) break; q -= 0.1; }
-  return { data, thumb };
+function rotCanvas(im, rot, max){
+  const iw=im.naturalWidth||im.width, ih=im.naturalHeight||im.height, k=Math.min(1, max/Math.max(iw,ih));
+  const w=Math.round(iw*k), h=Math.round(ih*k), c=document.createElement('canvas');
+  c.width = rot%2 ? h : w; c.height = rot%2 ? w : h;
+  const g=c.getContext('2d'); g.translate(c.width/2, c.height/2); g.rotate(rot*Math.PI/2); g.drawImage(im, -w/2, -h/2, w, h); return c;
+}
+function cropCanvas(src, rect, fill){
+  const sw=src.width, sh=src.height, x=rect.x0*sw, y=rect.y0*sh, w=Math.max(1,(rect.x1-rect.x0)*sw), h=Math.max(1,(rect.y1-rect.y0)*sh);
+  const c=document.createElement('canvas'); c.width=Math.round(w); c.height=Math.round(h); const g=c.getContext('2d');
+  if(fill){ g.fillStyle=fill; g.fillRect(0,0,c.width,c.height); }
+  g.drawImage(src, x, y, w, h, 0, 0, c.width, c.height); return c;
+}
+function thumbOf(c){
+  const k=Math.min(1, 240/Math.max(c.width,c.height)), t=document.createElement('canvas'); t.width=Math.max(1,Math.round(c.width*k)); t.height=Math.max(1,Math.round(c.height*k));
+  const g=t.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,t.width,t.height); g.drawImage(c,0,0,t.width,t.height);
+  let q=0.6, s=''; while(q>0.2){ s=t.toDataURL('image/jpeg', q); if(s.length<40000) break; q-=0.1; } return s;
+}
+function invalidate(id, thumb){ delete S.cache[id]; delete S.imgs[id]; if(thumb) S.thumbs[id]=thumb; }
+
+/* ---------- 写真をとりこむ(カメラ / ファイル) ---------- */
+function choosePhoto(){
+  return new Promise(ok => {
+    const d=$('#dlg');
+    d.innerHTML=`<div class="dbox"><p><b>写真をとりこむ</b></p><div class="row"><button class="btn" id="pCam" style="flex:1">📷 カメラで撮る</button></div><div class="row"><button class="btn sub" id="pFile" style="flex:1">🖼 写真・ファイルから選ぶ</button></div><div class="row" style="justify-content:flex-end"><button class="chip" id="pNo">やめる</button></div></div>`;
+    d.classList.remove('hide');
+    const close=()=>{ d.classList.add('hide'); d.innerHTML=''; };
+    const fileIn=cam=>{ const i=document.createElement('input'); i.type='file'; i.accept='image/*'; if(cam) i.setAttribute('capture','environment'); i.style.display='none'; document.body.appendChild(i);
+      i.onchange=()=>{ ok(i.files[0]||null); i.remove(); }; i.addEventListener('cancel',()=>{ ok(null); i.remove(); }); i.click(); close(); };
+    $('#pNo').onclick=()=>{ close(); ok(null); };
+    $('#pFile').onclick=()=>fileIn(false);
+    $('#pCam').onclick=()=>{ if(navigator.maxTouchPoints>0) return fileIn(true); close(); cameraShot().then(ok); };
+  });
+}
+async function cameraShot(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ toast('このブラウザではカメラが使えません'); return null; }
+  let stream; try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920}}}); }catch(e){ toast('カメラを使えませんでした(許可を確認してください)'); return null; }
+  return new Promise(res=>{
+    const o=$('#cam'); o.innerHTML=`<div class="crpc"><video id="camv" autoplay playsinline muted></video></div><div class="crpb"><button class="chip" id="kNo">やめる</button><button class="btn" id="kOk">📷 撮影</button></div>`;
+    o.classList.remove('hide'); const v=$('#camv'); v.srcObject=stream;
+    const stop=()=>{ stream.getTracks().forEach(t=>t.stop()); o.classList.add('hide'); o.innerHTML=''; };
+    $('#kNo').onclick=()=>{ stop(); res(null); };
+    $('#kOk').onclick=()=>{ if(!v.videoWidth) return; const c=document.createElement('canvas'); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext('2d').drawImage(v,0,0);
+      c.toBlob(b=>{ stop(); res(b?new File([b],'shot.jpg',{type:'image/jpeg'}):null); },'image/jpeg',0.92); };
+  });
+}
+
+/* ---------- トリミング ---------- */
+const HND=[['tl',0,0],['t',.5,0],['tr',1,0],['r',1,.5],['br',1,1],['b',.5,1],['bl',0,1],['l',0,.5]];
+function cropper(im, heading){
+  return new Promise(res => {
+    const o=$('#crp'); let rot=0, src=rotCanvas(im,0,1800), rect={x0:0,y0:0,x1:1,y1:1}, dw=0, dh=0, drag=null;
+    o.innerHTML=`<div class="crph"><b style="font-size:16px">${esc(heading)}</b><span class="small" style="color:#ccc">角や辺をドラッグして、使う範囲を囲みます</span></div><div class="crpc" id="crpc"><canvas id="crpv"></canvas></div><div class="crpb"><button class="chip" id="cRot">↻ 回転</button><button class="chip" id="cAll">全体にもどす</button><button class="chip" id="cNo">やめる</button><button class="btn" id="cOk">この範囲で決定</button></div>`;
+    o.classList.remove('hide');
+    const cv=$('#crpv'), box=$('#crpc'), dpr=window.devicePixelRatio||1;
+    function draw(){
+      const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,dw,dh); g.drawImage(src,0,0,dw,dh);
+      const x0=rect.x0*dw, y0=rect.y0*dh, x1=rect.x1*dw, y1=rect.y1*dh;
+      g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(0,0,dw,y0); g.fillRect(0,y1,dw,dh-y1); g.fillRect(0,y0,x0,y1-y0); g.fillRect(x1,y0,dw-x1,y1-y0);
+      g.strokeStyle='#fff'; g.lineWidth=2; g.strokeRect(x0,y0,x1-x0,y1-y0);
+      g.fillStyle='#e0a100'; HND.forEach(h=>g.fillRect(x0+(x1-x0)*h[1]-8, y0+(y1-y0)*h[2]-8, 16, 16));
+    }
+    function layout(){
+      const cw=box.clientWidth-8, ch=box.clientHeight-8, k=Math.min(cw/src.width, ch/src.height);
+      dw=Math.max(60,Math.floor(src.width*k)); dh=Math.max(60,Math.floor(src.height*k));
+      cv.style.width=dw+'px'; cv.style.height=dh+'px'; cv.width=Math.round(dw*dpr); cv.height=Math.round(dh*dpr); draw();
+    }
+    const pt=e=>{ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+    cv.onpointerdown=e=>{
+      const p=pt(e); let type=null;
+      for(const h of HND){ const hx=(rect.x0+(rect.x1-rect.x0)*h[1])*dw, hy=(rect.y0+(rect.y1-rect.y0)*h[2])*dh; if(Math.hypot(p.x-hx,p.y-hy)<26){ type=h[0]; break; } }
+      if(!type && p.x>rect.x0*dw && p.x<rect.x1*dw && p.y>rect.y0*dh && p.y<rect.y1*dh) type='move';
+      if(!type) return; cv.setPointerCapture(e.pointerId); drag={type, sx:p.x/dw, sy:p.y/dh, r:Object.assign({},rect)};
+    };
+    cv.onpointermove=e=>{
+      if(!drag) return; const p=pt(e), dx=p.x/dw-drag.sx, dy=p.y/dh-drag.sy, r=drag.r, M=0.04;
+      if(drag.type==='move'){ const w=r.x1-r.x0, h=r.y1-r.y0, x0=Math.max(0,Math.min(1-w,r.x0+dx)), y0=Math.max(0,Math.min(1-h,r.y0+dy)); rect={x0:x0,y0:y0,x1:x0+w,y1:y0+h}; }
+      else { const n=Object.assign({},r), t=drag.type;
+        if(t.includes('l')) n.x0=Math.max(0,Math.min(r.x1-M,r.x0+dx));
+        if(t.includes('r')) n.x1=Math.min(1,Math.max(r.x0+M,r.x1+dx));
+        if(t.includes('t')) n.y0=Math.max(0,Math.min(r.y1-M,r.y0+dy));
+        if(t.includes('b')) n.y1=Math.min(1,Math.max(r.y0+M,r.y1+dy));
+        rect=n; }
+      draw();
+    };
+    cv.onpointerup=cv.onpointercancel=()=>{ drag=null; };
+    const done=v=>{ window.removeEventListener('resize',layout); o.classList.add('hide'); o.innerHTML=''; res(v); };
+    $('#cRot').onclick=()=>{ rot=(rot+1)%4; src=rotCanvas(im,rot,1800); rect={x0:0,y0:0,x1:1,y1:1}; layout(); };
+    $('#cAll').onclick=()=>{ rect={x0:0,y0:0,x1:1,y1:1}; draw(); };
+    $('#cNo').onclick=()=>done(null);
+    $('#cOk').onclick=()=>{ const c=cropCanvas(src,rect,'#fff'); done({data:c.toDataURL('image/jpeg',0.85), thumb:thumbOf(c), rot:rot, rect:Object.assign({},rect)}); };
+    window.addEventListener('resize',layout); layout();
+  });
+}
+async function cropFile(f, heading){
+  let im; try{ im=await readImage(f); }catch(e){ toast('この写真は読み込めませんでした'); return null; }
+  return cropper(im, heading);
+}
+function resultPhotos(w){
+  const L=w.resultPhotos||[];
+  return `<div>${L.map(p=>`<span class="rph"><img src="${p.thumb}" data-act="zoom" data-pid="${p.id}" alt=""><button data-act="rmResult" data-w="${w.id}" data-pid="${p.id}">×</button></span>`).join('')}</div><button class="chip" data-act="addResult" data-w="${w.id}">📷 結果の写真を追加(本・名簿など)</button>`;
+}
+async function openPhoto(id){
+  const lb=$('#lb'); const closeB='<button class="btn sub" id="lbx" style="position:fixed;right:12px;top:12px;z-index:2">✕ とじる</button>';
+  const bind=()=>{ $('#lbx').onclick=()=>{ lb.classList.add('hide'); lb.innerHTML=''; }; };
+  lb.innerHTML=closeB+'<div style="color:#ccc;padding:60px 14px">よみこみちゅう…</div>'; lb.classList.remove('hide'); bind();
+  try{ const u=await getData(id); lb.innerHTML=closeB+`<img src="${u}" alt="">`; bind(); const im=lb.querySelector('img'); im.onclick=()=>im.classList.toggle('big'); }
+  catch(e){ lb.innerHTML=closeB+'<div style="color:#fff;padding:60px 14px">写真を読み込めませんでした</div>'; bind(); }
 }
 
 /* ---------- 文字ごとの枠 ---------- */
@@ -216,11 +343,14 @@ function cells(cfg){
       ? { x0:s+k*len, x1:s+(k+1)*len, y0:l/L, y1:(l+1)/L }
       : { x0:1-(l+1)/L, x1:1-l/L, y0:s+k*len, y1:s+(k+1)*len });
   }
-  return out;
+  return out.map((r,i)=>{ const a=cfg.adj&&cfg.adj[i]; if(!a||(a.s===100&&!a.dx&&!a.dy)) return r;
+    const w=(r.x1-r.x0)*a.s/100, h=(r.y1-r.y0)*a.s/100, cx=(r.x0+r.x1)/2+a.dx/100*(r.x1-r.x0), cy=(r.y0+r.y1)/2+a.dy/100*(r.y1-r.y0);
+    return {x0:cx-w/2,x1:cx+w/2,y0:cy-h/2,y1:cy+h/2}; });
 }
+function getAdj(cfg,i){ return Object.assign({s:100,dx:0,dy:0}, (cfg.adj&&cfg.adj[i])||{}); }
 function wcfgOf(w){
   const m=S.model.config, c=(w&&w.config)||{};
-  return { lines:m.lines, per:m.per, dir:m.dir, start:c.start!=null?c.start:m.start, end:c.end!=null?c.end:m.end };
+  return { lines:m.lines, per:m.per, dir:m.dir, start:c.start!=null?c.start:m.start, end:c.end!=null?c.end:m.end, adj:c.adj };
 }
 function boxes(cfg){
   return cells(cfg).map((r,i)=>`<i class="gb" style="left:${r.x0*100}%;top:${r.y0*100}%;width:${(r.x1-r.x0)*100}%;height:${(r.y1-r.y0)*100}%">${i+1}</i>`).join('');
@@ -274,7 +404,7 @@ function renderSubs(el){
   if(!L.length) h+='<p>まだ提出した作品はありません。作品の「くらべる」画面で「提出作品にする」を押すと、ここに残ります。</p>';
   L.forEach(w=>{
     const m=S.models.find(x=>x.id===w.modelId);
-    h+=`<div class="card"><img class="clickable" data-act="openWork" data-id="${w.id}" src="${w.thumb}"><div style="flex:1"><b>${esc(m?m.title:'(削除されたお手本)')}</b><div class="small">${esc(w.label)} / 提出日 ${fmtFull(w.submitDate)}</div><div class="small">${esc(w.summary).slice(0,60)}</div><input type="text" style="width:100%;margin-top:6px" placeholder="結果・先生のコメント" value="${esc(w.result)}" data-res="${w.id}"></div></div>`;
+    h+=`<div class="card"><img class="clickable" data-act="openWork" data-id="${w.id}" src="${w.thumb}"><div style="flex:1"><b>${esc(m?m.title:'(削除されたお手本)')}</b><div class="small">${esc(w.label)} / 提出日 ${fmtFull(w.submitDate)}</div><div class="small">${esc(w.summary).slice(0,60)}</div><input type="text" style="width:100%;margin-top:6px" placeholder="結果(賞・評価・先生のコメント)" value="${esc(w.result)}" data-res="${w.id}">${resultPhotos(w)}</div></div>`;
   });
   el.innerHTML=h;
 }
@@ -320,13 +450,13 @@ function renderCompare(p){
   const a=itemOf(c.a), b=itemOf(c.b);
   let h=`<div class="row"><select data-chg="cA">${opts(c.a)}</select><span>と</span><select data-chg="cB">${opts(c.b)}</select></div>
   <div class="row"><button class="chip ${c.mode==='side'?'on':''}" data-act="cmode" data-m="side">ならべる</button><button class="chip ${c.mode==='over'?'on':''}" data-act="cmode" data-m="over">かさねる</button>
-  <label class="small"><input type="checkbox" data-chg="tPins" ${c.pins?'checked':''}> ポイント</label><label class="small"><input type="checkbox" data-chg="tOv" ${c.ov?'checked':''}> 手書き</label></div>`;
+  <label class="small"><input type="checkbox" data-chg="tPins" ${c.pins?'checked':''}> ポイント</label><label class="small"><input type="checkbox" data-chg="tOv" ${c.ov?'checked':''}> 手書き</label></div><div class="row"><button class="chip" data-act="recropModel">✂ お手本をトリミング</button>${w?'<button class="chip" data-act="recropWork">✂ この作品をトリミング</button>':''}</div>`;
   if(c.mode==='side'){
     h+=`<div class="side"><div><div class="iw">${inner(a)}</div></div><div><div class="iw">${inner(b)}</div></div></div>`;
   } else {
-    h+=`<div class="row small">うすさ<input type="range" min="0" max="100" value="${c.op}" data-inp="oOp"> 大きさ<input type="range" min="50" max="150" value="${c.sc}" data-inp="oSc"> ←→<input type="range" min="-50" max="50" value="${c.dx}" data-inp="oDx"> ↑↓<input type="range" min="-50" max="50" value="${c.dy}" data-inp="oDy"></div>
+    h+=`<div class="row small">うすさ<input type="range" min="0" max="100" value="${c.op}" data-inp="oOp"> 大きさ<input type="range" min="20" max="300" value="${Math.round(c.sc)}" data-inp="oSc"> ←→<input type="range" min="-100" max="100" value="${Math.round(c.dx)}" data-inp="oDx"> ↑↓<input type="range" min="-100" max="100" value="${Math.round(c.dy)}" data-inp="oDy"> 回転<input type="range" min="-30" max="30" step="0.5" value="${c.rt}" data-inp="oRt"> <button class="chip" data-act="ovReset">位置をもどす</button></div>
     <div style="text-align:center"><div class="iw">${inner(a)}${b?`<img class="layerB" id="layerB" data-id="${b.imageId}" alt="" style="${layerStyle()}">`:''}</div></div>
-    <p class="small">1枚目の上に2枚目(墨の部分)を重ねます。形がそろうようにスライダーで合わせてください。</p>`;
+    <p class="small">1枚目の上に2枚目(墨の部分)を重ねます。<b>2枚目を指やマウスでドラッグして動かせます</b>(2本指で拡大・回転、マウスはホイールで拡大)。</p>`;
   }
   const pts=S.model.points;
   if(c.pins && (c.a==='model'||c.b==='model') && pts.length){
@@ -340,13 +470,28 @@ function renderCompare(p){
       ? `<span class="badge" style="font-size:13px;padding:3px 8px">提出済 ${fmtFull(w.submitDate)}</span><button class="chip" data-act="unsubmit">提出をとりけす</button>`
       : `<button class="btn" data-act="submit">提出作品にする</button>`}
       <button class="chip" data-act="delWork" style="margin-left:auto">この作品を削除</button></div>
-    ${w.status==='提出'?`<input type="text" style="width:100%" data-bind="result" placeholder="結果・先生のコメント" value="${esc(w.result)}">`:''}</div>`;
+    ${w.status==='提出'?`<input type="text" style="width:100%" data-bind="result" placeholder="結果(賞・評価・先生のコメント)" value="${esc(w.result)}"><div style="margin-top:6px"><b class="small">結果の写真(本・名簿など)</b></div>${resultPhotos(w)}`:''}</div>`;
   } else {
     h+='<p class="small">上の「＋作品」から、書いた作品の写真を取り込んでください。</p>';
   }
-  p.innerHTML=h;
+  p.innerHTML=h; bindLayer();
 }
-function layerStyle(){ const c=S.cmp; return `opacity:${c.op/100};transform:translate(${c.dx}%,${c.dy}%) scale(${c.sc/100})`; }
+function layerStyle(){ const c=S.cmp; return `opacity:${c.op/100};transform:translate(${c.dx}%,${c.dy}%) rotate(${c.rt||0}deg) scale(${c.sc/100})`; }
+function bindLayer(){
+  const l=$('#layerB'); if(!l) return; const c=S.cmp, pts=new Map(), wrap=l.parentElement; let pi=null;
+  const sync=()=>{ upLayer(); [['oSc','sc'],['oDx','dx'],['oDy','dy'],['oRt','rt']].forEach(a=>{ const i=document.querySelector('[data-inp='+a[0]+']'); if(i) i.value=a[0]==='oRt'?Math.round(c[a[1]]*2)/2:Math.round(c[a[1]]); }); };
+  const info=()=>{ const a=Array.from(pts.values()); if(a.length<2) return null; return {d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1, a:Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x)*180/Math.PI}; };
+  l.onpointerdown=e=>{ l.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); pi=info(); l.style.cursor='grabbing'; e.preventDefault(); };
+  l.onpointermove=e=>{
+    if(!pts.has(e.pointerId)) return; const prev=pts.get(e.pointerId), np={x:e.clientX,y:e.clientY}, r=wrap.getBoundingClientRect();
+    if(pts.size===1){ c.dx+=(np.x-prev.x)/r.width*100; c.dy+=(np.y-prev.y)/r.height*100; pts.set(e.pointerId,np); }
+    else { pts.set(e.pointerId,np); const n=info(); if(pi&&n){ c.sc=Math.max(20,Math.min(300,c.sc*n.d/pi.d)); c.rt=(c.rt||0)+(n.a-pi.a); } pi=n; }
+    sync();
+  };
+  const end=e=>{ pts.delete(e.pointerId); pi=info(); if(!pts.size) l.style.cursor='grab'; };
+  l.onpointerup=end; l.onpointercancel=end;
+  l.onwheel=e=>{ e.preventDefault(); c.sc=Math.max(20,Math.min(300,c.sc*(e.deltaY<0?1.04:0.96))); sync(); };
+}
 
 /* ================= 手書きコメント ================= */
 const D = { strokes:[], base:null, color:'#d11111', size:3, move:false, dirty:false, cur:null };
@@ -408,21 +553,33 @@ function renderChars(p){
     h+=`<div class="cellb" data-i="${i}"><div class="crops"><canvas data-role="m"></canvas>${w?'<canvas data-role="w"></canvas>':''}</div>
     <div class="row"><b>${i+1}字目</b>${w?`<span class="stars s">${[1,2,3,4,5].map(v=>`<button class="${cc.r>=v?'on':''}" data-act="cstar" data-i="${i}" data-v="${v}">★</button>`).join('')}</span>`:''}</div>
     ${w?`<textarea rows="2" data-char="${i}" placeholder="この字のコメント(例:はらいをもっと伸ばす)">${esc(cc.t)}</textarea>`:''}
-    <div class="row"><button class="chip" data-act="toPoint" data-i="${i}">⭐ ポイントにする</button><button class="chip" data-act="hist" data-i="${i}">この字のりれき</button></div><div class="hist hide" id="h${i}"></div></div>`;
+    <div class="row"><button class="chip" data-act="toPoint" data-i="${i}">⭐ ポイントにする</button><button class="chip" data-act="hist" data-i="${i}">この字のりれき</button><button class="chip" data-act="adjTog" data-i="${i}">✂ 位置・大きさ</button></div><div class="adj hide" id="a${i}">${adjRow('m',i,mc)}${w?adjRow('w',i,wc):''}<div class="row"><button class="chip" data-act="adjReset" data-i="${i}">この字の調整をリセット</button></div><div class="small">赤い枠の位置・大きさを、お手本と作品それぞれ字ごとに調整できます。</div></div><div class="hist hide" id="h${i}"></div></div>`;
   }
   p.innerHTML=h; paintCells();
 }
+function adjRow(kind,i,cfg){
+  const a=getAdj(cfg,i);
+  return `<div class="small"><b>${kind==='m'?'お手本':'作品'}</b></div>`+[['s','大きさ',40,220,a.s],['dx','左右',-60,60,a.dx],['dy','上下',-60,60,a.dy]].map(r=>`<label><span style="width:3em">${r[1]}</span><input type="range" min="${r[2]}" max="${r[3]}" value="${r[4]}" data-inp="adj" data-chg="adj" data-w="${kind}" data-i="${i}" data-k="${r[0]}"></label>`).join('');
+}
+const PC={};
 async function paintCells(){
   const m=S.model, w=S.work;
   try{
-    const mi=await getImgEl(m.imageId), mr=cells(m.config), wr=w?cells(wcfgOf(w)):[];
-    const wi=w?await getImgEl(w.imageId):null, oi=(w&&w.overlayId)?await getImgEl(w.overlayId).catch(()=>null):null;
-    document.querySelectorAll('.cellb').forEach(b=>{
-      const i=+b.dataset.i, cm=b.querySelector('[data-role=m]'), cw=b.querySelector('[data-role=w]');
-      if(cm&&mr[i]) drawCrop(cm,mi,mr[i]); if(cw&&wr[i]&&wi) drawCrop(cw,wi,wr[i],oi);
-    });
+    PC.mi=await getImgEl(m.imageId); PC.wi=w?await getImgEl(w.imageId):null; PC.oi=(w&&w.overlayId)?await getImgEl(w.overlayId).catch(()=>null):null;
+    document.querySelectorAll('.cellb').forEach(b=>paintCell(+b.dataset.i));
   }catch(e){}
 }
+function paintCell(i){
+  const b=document.querySelector('.cellb[data-i="'+i+'"]'); if(!b||!PC.mi) return;
+  const cm=b.querySelector('[data-role=m]'), cw=b.querySelector('[data-role=w]'), mr=cells(S.model.config)[i];
+  if(cm&&mr) drawCrop(cm,PC.mi,mr);
+  if(cw&&S.work&&PC.wi){ const wr=cells(wcfgOf(S.work))[i]; if(wr) drawCrop(cw,PC.wi,wr,PC.oi); }
+}
+function setAdj(kind,i,k,v){
+  const cfg = kind==='m' ? S.model.config : (S.work.config=S.work.config||{});
+  cfg.adj=cfg.adj||[]; for(let j=0;j<=i;j++) cfg.adj[j]=Object.assign({s:100,dx:0,dy:0}, cfg.adj[j]||{}); cfg.adj[i][k]=v;
+}
+function refreshBoxes(){ const a=$('#gbM'); if(a) a.innerHTML=boxes(S.model.config); const b=$('#gbW'); if(b&&S.work) b.innerHTML=boxes(wcfgOf(S.work)); }
 async function showHist(i, box){
   box.innerHTML='<div class="small">よみこみちゅう…</div>';
   const items=[{lab:'お手本',img:S.model.imageId,r:cells(S.model.config)[i],txt:''}];
@@ -478,27 +635,61 @@ function renderHist(p){
 
 /* ================= 操作(クリック) ================= */
 async function addModel(){
-  const f=await pickFile(); if(!f) return;
+  const f=await choosePhoto(); if(!f) return;
+  const cr=await cropFile(f,'お手本をトリミング'); if(!cr) return;
   const title=await ask('お手本の名前(例: 〇〇 条幅)',''); if(title===null) return;
   busy(true,'とりこみちゅう…');
   try{
-    const {data,thumb}=await shrink(f);
-    const m=await gs('saveModel',{title:title||'お手本',imageData:data,thumb,config:{lines:1,per:4,dir:'v',start:0,end:100}});
+    const m=await gs('saveModel',{title:title||'お手本',imageData:cr.data,thumb:cr.thumb,config:{lines:1,per:4,dir:'v',start:0,end:100}});
     S.models.push(m); S.thumbs[m.imageId]=m.thumb; openModel(m.id);
   }catch(e){ toast('とりこめませんでした: '+(e.message||e)); }
   busy(false);
 }
 async function addWork(){
-  const f=await pickFile(); if(!f) return;
+  const f=await choosePhoto(); if(!f) return;
+  const cr=await cropFile(f,'作品をトリミング'); if(!cr) return;
   const ws=myWorks(S.model.id), def=(ws.length+1)+'回目';
   const label=await ask('この作品の名前',def); if(label===null) return;
   busy(true,'とりこみちゅう…');
   try{
-    const {data,thumb}=await shrink(f), prev=ws[0], mc=S.model.config;
+    const prev=ws[0], mc=S.model.config;
     const cfg=prev&&prev.config&&prev.config.start!=null?{start:prev.config.start,end:prev.config.end}:{start:mc.start,end:mc.end};
-    const w=await gs('saveWork',{user:S.user,modelId:S.model.id,label:label||def,imageData:data,thumb,config:cfg});
+    const w=await gs('saveWork',{user:S.user,modelId:S.model.id,label:label||def,imageData:cr.data,thumb:cr.thumb,config:cfg});
     S.works.push(w); S.thumbs[w.imageId]=w.thumb; S.work=w; S.cmp.b=w.id; renderWork();
   }catch(e){ toast('とりこめませんでした: '+(e.message||e)); }
+  busy(false);
+}
+async function recropModel(){
+  const m=S.model, im=await getImgEl(m.imageId).catch(()=>null); if(!im) return toast('画像を読み込めません');
+  const cr=await cropper(im,'お手本をトリミング'); if(!cr) return;
+  const r=cr.rect;
+  const pts=m.points.map(p=>{ let x=p.x, y=p.y; for(let k=0;k<cr.rot;k++){ const t=x; x=1-y; y=t; }
+    return Object.assign({},p,{x:Math.max(0,Math.min(1,(x-r.x0)/(r.x1-r.x0))), y:Math.max(0,Math.min(1,(y-r.y0)/(r.y1-r.y0)))}); });
+  busy(true,'ほぞんちゅう…');
+  try{ await gs('replaceImage','model',m.id,{imageData:cr.data,thumb:cr.thumb,points:pts}); m.points=pts; m.thumb=cr.thumb; invalidate(m.imageId,cr.thumb); renderWork(); toast('トリミングしました。一文字ずつの枠は見直してください'); }
+  catch(e){ toast('ほぞんできませんでした'); }
+  busy(false);
+}
+async function recropWork(){
+  const w=S.work; if(!w) return; const im=await getImgEl(w.imageId).catch(()=>null); if(!im) return toast('画像を読み込めません');
+  const cr=await cropper(im,'作品をトリミング'); if(!cr) return;
+  busy(true,'ほぞんちゅう…');
+  try{
+    const p={imageData:cr.data,thumb:cr.thumb};
+    if(w.overlayId){ const oi=await getImgEl(w.overlayId); p.overlayData=cropCanvas(rotCanvas(oi,cr.rot,1400),cr.rect,null).toDataURL('image/png'); }
+    await gs('replaceImage','work',w.id,p); w.thumb=cr.thumb; invalidate(w.imageId,cr.thumb); if(w.overlayId) invalidate(w.overlayId);
+    renderWork(); toast('トリミングしました。一文字ずつの枠は見直してください');
+  }catch(e){ toast('ほぞんできませんでした'); }
+  busy(false);
+}
+function rerenderResult(){ if($('#home').classList.contains('hide')) renderSub(); else renderHome(); }
+async function addResultPhoto(wid){
+  const w=S.works.find(x=>x.id===wid); if(!w) return;
+  const f=await choosePhoto(); if(!f) return;
+  const cr=await cropFile(f,'結果の写真をトリミング(名前と評価の部分)'); if(!cr) return;
+  busy(true,'ほぞんちゅう…');
+  try{ w.resultPhotos=await gs('addResultPhoto',wid,{imageData:cr.data,thumb:cr.thumb}); rerenderResult(); toast('結果の写真を保存しました'); }
+  catch(e){ toast('ほぞんできませんでした: '+(e.message||e)); }
   busy(false);
 }
 const ACT = {
@@ -506,7 +697,15 @@ const ACT = {
   tabSubs(){ S.homeTab='subs'; renderHome(); },
   async back(){ if(S.sub==='draw'&&D.dirty) await saveDraw(true); renderHome(); },
   async addUser(){ const n=await ask('なまえを入れてください',''); if(!n||!n.trim()) return; S.user=n.trim().slice(0,20); localStorage.setItem('josho_user',S.user); fillUsers(); S.model?afterUser():renderHome(); },
-  addModel, addWork,
+  addModel, addWork, recropModel, recropWork,
+  addResult(t){ addResultPhoto(t.dataset.w); },
+  async rmResult(t){ if(await yes('この結果の写真を削除しますか?')){ const w=S.works.find(x=>x.id===t.dataset.w); try{ w.resultPhotos=await gs('removeResultPhoto',w.id,t.dataset.pid); rerenderResult(); }catch(e){ toast('削除できませんでした'); } } },
+  zoom(t){ openPhoto(t.dataset.pid); },
+  ovReset(){ Object.assign(S.cmp,{dx:0,dy:0,sc:100,rt:0}); renderSub(); },
+  adjTog(t){ $('#a'+t.dataset.i).classList.toggle('hide'); },
+  adjReset(t){ const i=+t.dataset.i, z=()=>({s:100,dx:0,dy:0}), mc=S.model.config; if(mc.adj) mc.adj[i]=z();
+    if(S.work){ const wc=S.work.config=S.work.config||{}; if(wc.adj) wc.adj[i]=z(); }
+    persistModel(); if(S.work) persistWork({config:S.work.config}); renderSub(); const a=$('#a'+i); if(a) a.classList.remove('hide'); },
   openModel(t){ openModel(t.dataset.id); },
   openWork(t){ openWork(t.dataset.id); },
   async pick(t){ if(S.sub==='draw'&&D.dirty) await saveDraw(true); S.work=S.works.find(w=>w.id===t.dataset.id); S.cmp.b=S.work.id; renderWork(); },
@@ -555,13 +754,15 @@ function afterUser(){ S.work=myWorks(S.model.id)[0]||null; S.cmp.a='model'; S.cm
 
 /* ---------- 入力・変更 ---------- */
 const INP = {
-  oOp(t){ S.cmp.op=+t.value; upLayer(); }, oSc(t){ S.cmp.sc=+t.value; upLayer(); }, oDx(t){ S.cmp.dx=+t.value; upLayer(); }, oDy(t){ S.cmp.dy=+t.value; upLayer(); },
+  oOp(t){ S.cmp.op=+t.value; upLayer(); }, oSc(t){ S.cmp.sc=+t.value; upLayer(); }, oDx(t){ S.cmp.dx=+t.value; upLayer(); }, oDy(t){ S.cmp.dy=+t.value; upLayer(); }, oRt(t){ S.cmp.rt=+t.value; upLayer(); },
+  adj(t){ setAdj(t.dataset.w,+t.dataset.i,t.dataset.k,+t.value); paintCell(+t.dataset.i); refreshBoxes(); },
   mS(t){ S.model.config.start=+t.value; $('#gbM').innerHTML=boxes(S.model.config); }, mE(t){ S.model.config.end=+t.value; $('#gbM').innerHTML=boxes(S.model.config); },
   wS(t){ setW('start',+t.value); }, wE(t){ setW('end',+t.value); }
 };
 function upLayer(){ const l=$('#layerB'); if(l) l.style.cssText=layerStyle(); }
-function setW(k,v){ const c=wcfgOf(S.work); S.work.config={start:c.start,end:c.end}; S.work.config[k]=v; $('#gbW').innerHTML=boxes(wcfgOf(S.work)); }
+function setW(k,v){ const c=wcfgOf(S.work); S.work.config=Object.assign({},S.work.config,{start:c.start,end:c.end}); S.work.config[k]=v; $('#gbW').innerHTML=boxes(wcfgOf(S.work)); }
 const CHG = {
+  adj(t){ if(t.dataset.w==='m') persistModel(); else persistWork({config:S.work.config}); },
   user(t){ S.user=t.value; localStorage.setItem('josho_user',S.user); S.model?afterUser():renderHome(); },
   cA(t){ S.cmp.a=t.value; renderSub(); }, cB(t){ S.cmp.b=t.value; renderSub(); },
   tPins(t){ S.cmp.pins=t.checked; renderSub(); }, tOv(t){ S.cmp.ov=t.checked; renderSub(); },
