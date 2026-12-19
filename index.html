@@ -82,6 +82,12 @@
   .adj{background:#faf6ea;border-radius:8px;padding:8px;margin:6px 0}
   .adj label{display:flex;align-items:center;gap:6px;font-size:12px}
   .adj input[type=range]{flex:1}
+  #cmp{position:fixed;inset:0;background:#2b2b2b;z-index:25;display:flex;flex-direction:column;color:#fff}
+  .cpt{background:#222;padding:6px 10px;max-height:44vh;overflow:auto;color:#ddd}
+  .cpt .row{margin:4px 0}
+  .cpt input[type=number]{width:58px}
+  .sthm{width:42px;height:56px;object-fit:cover;border:2px solid transparent;cursor:pointer;vertical-align:middle;background:#fff;margin-right:4px}
+  .sthm.on{border-color:#e0a100}
   .rph{display:inline-block;position:relative;margin:4px 8px 4px 0}
   .rph img{width:72px;height:96px;object-fit:cover;border:1px solid #ccc;cursor:zoom-in;background:#eee}
   .rph button{position:absolute;right:-6px;top:-6px;border:0;border-radius:50%;width:20px;height:20px;background:#555;color:#fff;font-size:12px;cursor:pointer;line-height:20px;padding:0}
@@ -112,6 +118,7 @@
 
 <div id="busy" class="hide">よみこみちゅう…</div>
 <div id="dlg" class="hide"></div>
+<div id="cmp" class="hide"></div>
 <div id="crp" class="hide"></div>
 <div id="cam" class="hide"></div>
 <div id="lb" class="hide"></div>
@@ -273,9 +280,9 @@ async function cameraShot(){
 
 /* ---------- トリミング ---------- */
 const HND=[['tl',0,0],['t',.5,0],['tr',1,0],['r',1,.5],['br',1,1],['b',.5,1],['bl',0,1],['l',0,.5]];
-function cropper(im, heading){
+function cropper(im, heading, max){ max=max||1800;
   return new Promise(res => {
-    const o=$('#crp'); let rot=0, src=rotCanvas(im,0,1800), rect={x0:0,y0:0,x1:1,y1:1}, dw=0, dh=0, drag=null;
+    const o=$('#crp'); let rot=0, src=rotCanvas(im,0,max), rect={x0:0,y0:0,x1:1,y1:1}, dw=0, dh=0, drag=null;
     o.innerHTML=`<div class="crph"><b style="font-size:16px">${esc(heading)}</b><span class="small" style="color:#ccc">角や辺をドラッグして、使う範囲を囲みます</span></div><div class="crpc" id="crpc"><canvas id="crpv"></canvas></div><div class="crpb"><button class="chip" id="cRot">↻ 回転</button><button class="chip" id="cAll">全体にもどす</button><button class="chip" id="cNo">やめる</button><button class="btn" id="cOk">この範囲で決定</button></div>`;
     o.classList.remove('hide');
     const cv=$('#crpv'), box=$('#crpc'), dpr=window.devicePixelRatio||1;
@@ -311,7 +318,7 @@ function cropper(im, heading){
     };
     cv.onpointerup=cv.onpointercancel=()=>{ drag=null; };
     const done=v=>{ window.removeEventListener('resize',layout); o.classList.add('hide'); o.innerHTML=''; res(v); };
-    $('#cRot').onclick=()=>{ rot=(rot+1)%4; src=rotCanvas(im,rot,1800); rect={x0:0,y0:0,x1:1,y1:1}; layout(); };
+    $('#cRot').onclick=()=>{ rot=(rot+1)%4; src=rotCanvas(im,rot,max); rect={x0:0,y0:0,x1:1,y1:1}; layout(); };
     $('#cAll').onclick=()=>{ rect={x0:0,y0:0,x1:1,y1:1}; draw(); };
     $('#cNo').onclick=()=>done(null);
     $('#cOk').onclick=()=>{ const c=cropCanvas(src,rect,'#fff'); done({data:c.toDataURL('image/jpeg',0.85), thumb:thumbOf(c), rot:rot, rect:Object.assign({},rect)}); };
@@ -343,10 +350,11 @@ function cells(cfg){
       ? { x0:s+k*len, x1:s+(k+1)*len, y0:l/L, y1:(l+1)/L }
       : { x0:1-(l+1)/L, x1:1-l/L, y0:s+k*len, y1:s+(k+1)*len });
   }
-  return out.map((r,i)=>{ const a=cfg.adj&&cfg.adj[i]; if(!a||(a.s===100&&!a.dx&&!a.dy)) return r;
+  return out.map((r0,i)=>{ const r=(cfg.cells&&cfg.cells[i])||r0; const a=cfg.adj&&cfg.adj[i]; if(!a||(a.s===100&&!a.dx&&!a.dy)) return r;
     const w=(r.x1-r.x0)*a.s/100, h=(r.y1-r.y0)*a.s/100, cx=(r.x0+r.x1)/2+a.dx/100*(r.x1-r.x0), cy=(r.y0+r.y1)/2+a.dy/100*(r.y1-r.y0);
     return {x0:cx-w/2,x1:cx+w/2,y0:cy-h/2,y1:cy+h/2}; });
 }
+function chLabel(i){ const c=S.model&&S.model.config.chars&&S.model.config.chars[i]; return (i+1)+'字目'+(c?'「'+c+'」':''); }
 function getAdj(cfg,i){ return Object.assign({s:100,dx:0,dy:0}, (cfg.adj&&cfg.adj[i])||{}); }
 function wcfgOf(w){
   const m=S.model.config, c=(w&&w.config)||{};
@@ -390,8 +398,8 @@ function renderHome(){
   $('#tabModels').classList.toggle('on', S.homeTab==='models'); $('#tabSubs').classList.toggle('on', S.homeTab==='subs');
   const el=$('#homeBody');
   if(S.homeTab==='subs') return renderSubs(el);
-  let h=`<div class="row"><button class="btn" data-act="addModel">＋ お手本を取り込む</button></div>`;
-  if(!S.models.length) h+='<p class="small">まず、お手本の写真を取り込みましょう。取り込んだお手本ごとに、作品の記録・比較・ポイント集めができます。</p>';
+  let h=`<div class="row"><button class="btn" data-act="addModel">＋ お手本を取り込む</button><button class="btn sub" data-act="composeModel">✂ 切り貼りでお手本をつくる</button></div>`;
+  if(!S.models.length) h+='<p class="small">まず、お手本の写真を取り込みましょう(お手本が本の見開きなどに分かれている場合は「切り貼りでお手本をつくる」)。取り込んだお手本ごとに、作品の記録・比較・ポイント集めができます。</p>';
   S.models.slice().sort((a,b)=>b.date-a.date).forEach(m=>{
     const ws=myWorks(m.id), sub=ws.filter(w=>w.status==='提出').length, last=ws[0];
     h+=`<div class="card clickable" data-act="openModel" data-id="${m.id}"><img src="${m.thumb}"><div style="flex:1"><b>${esc(m.title)}</b><div class="small">れんしゅう ${ws.length}枚 / 提出 ${sub}枚</div><div class="small">ポイント ${m.points.length}件${last?' / 最新 '+fmtDate(last.date):''}</div></div></div>`;
@@ -551,7 +559,7 @@ function renderChars(p){
   for(let i=0;i<total;i++){
     const cc=(w&&w.charComments&&w.charComments[i])||{t:'',r:0};
     h+=`<div class="cellb" data-i="${i}"><div class="crops"><canvas data-role="m"></canvas>${w?'<canvas data-role="w"></canvas>':''}</div>
-    <div class="row"><b>${i+1}字目</b>${w?`<span class="stars s">${[1,2,3,4,5].map(v=>`<button class="${cc.r>=v?'on':''}" data-act="cstar" data-i="${i}" data-v="${v}">★</button>`).join('')}</span>`:''}</div>
+    <div class="row"><b>${chLabel(i)}</b>${w?`<span class="stars s">${[1,2,3,4,5].map(v=>`<button class="${cc.r>=v?'on':''}" data-act="cstar" data-i="${i}" data-v="${v}">★</button>`).join('')}</span>`:''}</div>
     ${w?`<textarea rows="2" data-char="${i}" placeholder="この字のコメント(例:はらいをもっと伸ばす)">${esc(cc.t)}</textarea>`:''}
     <div class="row"><button class="chip" data-act="toPoint" data-i="${i}">⭐ ポイントにする</button><button class="chip" data-act="hist" data-i="${i}">この字のりれき</button><button class="chip" data-act="adjTog" data-i="${i}">✂ 位置・大きさ</button></div><div class="adj hide" id="a${i}">${adjRow('m',i,mc)}${w?adjRow('w',i,wc):''}<div class="row"><button class="chip" data-act="adjReset" data-i="${i}">この字の調整をリセット</button></div><div class="small">赤い枠の位置・大きさを、お手本と作品それぞれ字ごとに調整できます。</div></div><div class="hist hide" id="h${i}"></div></div>`;
   }
@@ -597,7 +605,7 @@ function renderPoints(p){
   <div style="text-align:center"><div class="iw" id="ptWrap"><img data-id="${m.imageId}" alt="">${m.points.map((q,i)=>`<span class="pin" style="left:${q.x*100}%;top:${q.y*100}%">${i+1}</span>`).join('')}${S.pend?`<span class="pin pend" style="left:${S.pend.x*100}%;top:${S.pend.y*100}%">＋</span>`:''}</div></div>`;
   if(S.pend){
     h+=`<div class="eval"><b>ここのポイント</b><textarea rows="2" id="ptText" placeholder="例:起筆は強く入って、右上がりに"></textarea>
-    <div class="row"><span class="small">何字目?</span><select id="ptIdx"><option value="">指定なし</option>${Array.from({length:total},(_,i)=>`<option value="${i}" ${S.pend.idx===i?'selected':''}>${i+1}字目</option>`).join('')}</select>
+    <div class="row"><span class="small">何字目?</span><select id="ptIdx"><option value="">指定なし</option>${Array.from({length:total},(_,i)=>`<option value="${i}" ${S.pend.idx===i?'selected':''}>${chLabel(i)}</option>`).join('')}</select>
     <button class="btn" data-act="ptAdd">追加</button><button class="btn sub" data-act="ptCancel">やめる</button></div></div>`;
   }
   h+=`<div class="eval"><b>ポイント一覧 (${m.points.length})</b>${m.points.length?`<ol class="pts">${m.points.map((q,i)=>`<li>${esc(q.text)}${q.idx!=null&&q.idx!==''?` <span class="small">(${+q.idx+1}字目)</span>`:''} <span class="small">${fmtDate(q.date)}</span> <button class="chip" data-act="ptEdit" data-i="${i}">なおす</button> <button class="chip" data-act="ptDel" data-i="${i}">消す</button></li>`).join('')}</ol>`:'<div class="small">まだありません</div>'}</div>`;
@@ -634,6 +642,111 @@ function renderHist(p){
 }
 
 /* ================= 操作(クリック) ================= */
+/* ================= 切り貼りでお手本をつくる ================= */
+const PAPERS=[['半切(35×136)',35,136],['半切の半分(35×68)',35,68],['半紙(24×33)',24,33],['正方形(30×30)',30,30]];
+function composeModel(){
+  return new Promise(res=>{
+    const C={L:2,N:7,wcm:35,hcm:136,pieces:[],sel:null,srcs:[],cur:-1,guide:true,inv:true,uid:0};
+    const o=$('#cmp');
+    o.innerHTML=`<div class="crph"><b style="font-size:16px">お手本をつくる(切り貼り)</b><span class="small" style="color:#ccc">元の写真から字を切り出して、紙の上にならべます</span></div>
+    <div class="crpc" id="cpc"><canvas id="cpv" style="touch-action:none;display:block;background:#fff"></canvas></div>
+    <div class="cpt">
+      <div class="row small"><span>紙</span><select id="cpPaper">${PAPERS.map((p,i)=>`<option value="${i}">${p[0]}</option>`).join('')}<option value="x">自分で入力</option></select>
+        横<input type="number" id="cpW" value="35" min="5" max="300">cm 縦<input type="number" id="cpH" value="136" min="5" max="300">cm
+        列数<input type="number" id="cpL" value="2" min="1" max="6"> 1列の字数<input type="number" id="cpN" value="7" min="1" max="12"> <label><input type="checkbox" id="cpG" checked> ガイド</label></div>
+      <div class="row"><span class="small">元の写真:</span><span id="cpSrcs"></span><button class="chip" id="cpAddSrc">＋ 写真を追加</button></div>
+      <div class="row"><button class="btn" id="cpCut">✂ 字を切り出して追加</button><button class="chip" id="cpAuto">自動でならべる</button><label class="small"><input type="checkbox" id="cpInv" checked> 切り出しを白黒反転(拓本向け)</label></div>
+      <div class="row small hide" id="cpSel"><span>選んだ字:</span>大きさ<input type="range" id="cpSz" min="2" max="100" step="0.5" style="width:90px"> 回転<input type="range" id="cpRt" min="-45" max="45" step="0.5" style="width:90px"> <button class="chip" id="cpTxt">文字</button><button class="chip" id="cpFlip">白黒反転</button><button class="chip" id="cpDel">削除</button></div>
+      <div class="small" id="cpHint">切り出した字は、ドラッグで動かし、2本指やホイールで大きさを変えられます。</div>
+      <div class="row" style="justify-content:flex-end"><button class="chip" id="cpNo">やめる</button><button class="btn" id="cpSave">お手本として保存</button></div>
+    </div>`;
+    o.classList.remove('hide');
+    const cv=$('#cpv'), box=$('#cpc'), dpr=window.devicePixelRatio||1; let dw=0, dh=0;
+    const asp=()=>C.wcm/C.hcm;
+    const pieceSrc=p=>p.inv?(p.invCv||(p.invCv=makeInv(p.img))):p.img;
+    function makeInv(im){ const c=document.createElement('canvas'); c.width=im.naturalWidth; c.height=im.naturalHeight; const g=c.getContext('2d'); g.drawImage(im,0,0);
+      const d=g.getImageData(0,0,c.width,c.height), a=d.data; for(let i=0;i<a.length;i+=4){ a[i]=255-a[i]; a[i+1]=255-a[i+1]; a[i+2]=255-a[i+2]; } g.putImageData(d,0,0); return c; }
+    const pdims=p=>{ const s=pieceSrc(p); return {w:s.naturalWidth||s.width, h:s.naturalHeight||s.height}; };
+    const pieceN=p=>Math.max(1,Array.from(p.text||'').length);
+    function slotRects(L,N){ const M=0.05, out=[]; for(let l=0;l<L;l++) for(let k=0;k<N;k++){ const x1=1-M-l*(1-2*M)/L, y0=M+k*(1-2*M)/N; out.push({x0:x1-(1-2*M)/L,x1:x1,y0:y0,y1:y0+(1-2*M)/N}); } return out; }
+    function drawPiece(g,p,W,H){ const s=pieceSrc(p), d=pdims(p), w=p.fw*W, h=w*d.h/d.w; g.save(); g.translate(p.x*W,p.y*H); g.rotate(p.rt*Math.PI/180); g.globalCompositeOperation='multiply'; g.drawImage(s,-w/2,-h/2,w,h); g.restore(); }
+    function renderPaper(g,W,H,opt){
+      g.fillStyle='#fff'; g.fillRect(0,0,W,H);
+      if(opt.guide){ g.strokeStyle='rgba(179,57,47,.4)'; g.lineWidth=1; g.setLineDash([6,5]); slotRects(C.L,C.N).forEach(r=>g.strokeRect(r.x0*W,r.y0*H,(r.x1-r.x0)*W,(r.y1-r.y0)*H)); g.setLineDash([]); }
+      C.pieces.forEach(p=>drawPiece(g,p,W,H));
+      if(opt.sel){ const p=opt.sel, d=pdims(p), w=p.fw*W, h=w*d.h/d.w; g.save(); g.translate(p.x*W,p.y*H); g.rotate(p.rt*Math.PI/180); g.strokeStyle='#e0a100'; g.lineWidth=2; g.setLineDash([6,4]); g.strokeRect(-w/2,-h/2,w,h); g.restore(); }
+    }
+    function drawAll(){ const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); renderPaper(g,dw,dh,{guide:C.guide,sel:C.sel}); }
+    function layout(){ const cw=box.clientWidth-8, ch=box.clientHeight-8, k=Math.min(cw/asp(), ch); dh=Math.max(80,Math.floor(k)); dw=Math.max(40,Math.floor(k*asp()));
+      cv.style.width=dw+'px'; cv.style.height=dh+'px'; cv.width=Math.round(dw*dpr); cv.height=Math.round(dh*dpr); drawAll(); }
+    function syncSel(){ const s=C.sel; $('#cpSel').classList.toggle('hide',!s); if(s){ $('#cpSz').value=s.fw*100; $('#cpRt').value=s.rt; } }
+    function advance(idx,n){ const N=C.N; if((idx%N)+n>N) idx=(Math.floor(idx/N)+1)*N; return idx; }
+    function place(p,idx){
+      const n=Math.min(pieceN(p),C.N); idx=advance(idx,n); const sl=slotRects(C.L,C.N), a=sl[idx], b=sl[idx+n-1];
+      if(a&&b){ const r={x0:a.x0,x1:a.x1,y0:a.y0,y1:b.y1}, d=pdims(p), ia=d.w/d.h, hp=Math.min((r.y1-r.y0)*0.92,(r.x1-r.x0)*asp()*0.92/ia);
+        p.fw=hp*ia/asp(); p.x=(r.x0+r.x1)/2; p.y=(r.y0+r.y1)/2; p.rt=0; }
+      return idx+n;
+    }
+    function nextIdx(){ let idx=0; C.pieces.forEach(q=>{ const n=Math.min(pieceN(q),C.N); idx=advance(idx,n)+n; }); return idx; }
+    const hitTest=(x,y)=>{ for(let i=C.pieces.length-1;i>=0;i--){ const p=C.pieces[i], d=pdims(p), w=p.fw*dw, h=w*d.h/d.w, a=-p.rt*Math.PI/180, ox=x-p.x*dw, oy=y-p.y*dh,
+        lx=ox*Math.cos(a)-oy*Math.sin(a), ly=ox*Math.sin(a)+oy*Math.cos(a); if(Math.abs(lx)<=w/2&&Math.abs(ly)<=h/2) return p; } return null; };
+    /* ポインター操作 */
+    const pts=new Map(); let pi=null;
+    const pt=e=>{ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+    const info=()=>{ const a=Array.from(pts.values()); if(a.length<2) return null; return {d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1, a:Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x)*180/Math.PI}; };
+    cv.onpointerdown=e=>{ const q=pt(e); cv.setPointerCapture(e.pointerId);
+      if(pts.size===0){ C.sel=hitTest(q.x,q.y); syncSel(); drawAll(); }
+      pts.set(e.pointerId,q); pi=info(); };
+    cv.onpointermove=e=>{ if(!pts.has(e.pointerId)||!C.sel) return; const prev=pts.get(e.pointerId), q=pt(e), p=C.sel;
+      if(pts.size===1){ p.x+=(q.x-prev.x)/dw; p.y+=(q.y-prev.y)/dh; pts.set(e.pointerId,q); }
+      else { pts.set(e.pointerId,q); const n=info(); if(pi&&n){ p.fw=Math.max(0.02,Math.min(1,p.fw*n.d/pi.d)); p.rt=Math.max(-45,Math.min(45,p.rt+n.a-pi.a)); } pi=n; }
+      syncSel(); drawAll(); };
+    const end=e=>{ pts.delete(e.pointerId); pi=info(); };
+    cv.onpointerup=end; cv.onpointercancel=end;
+    cv.onwheel=e=>{ if(!C.sel) return; e.preventDefault(); C.sel.fw=Math.max(0.02,Math.min(1,C.sel.fw*(e.deltaY<0?1.04:0.96))); syncSel(); drawAll(); };
+    /* 紙・列の設定 */
+    const num=(id,mn,mx)=>Math.max(mn,Math.min(mx,+$(id).value||mn));
+    $('#cpPaper').onchange=e=>{ const v=e.target.value; if(v!=='x'){ C.wcm=PAPERS[+v][1]; C.hcm=PAPERS[+v][2]; $('#cpW').value=C.wcm; $('#cpH').value=C.hcm; layout(); } };
+    ['#cpW','#cpH'].forEach(id=>$(id).onchange=()=>{ C.wcm=num('#cpW',5,300); C.hcm=num('#cpH',5,300); $('#cpPaper').value='x'; layout(); });
+    $('#cpL').onchange=()=>{ C.L=num('#cpL',1,6); drawAll(); }; $('#cpN').onchange=()=>{ C.N=num('#cpN',1,12); drawAll(); };
+    $('#cpG').onchange=e=>{ C.guide=e.target.checked; drawAll(); }; $('#cpInv').onchange=e=>{ C.inv=e.target.checked; };
+    /* 元の写真 */
+    const renderSrcs=()=>{ $('#cpSrcs').innerHTML=C.srcs.map((x,i)=>`<img class="sthm ${i===C.cur?'on':''}" data-i="${i}" src="${x.th}" alt="">`).join(''); };
+    $('#cpSrcs').onclick=e=>{ const t=e.target.closest('img'); if(t){ C.cur=+t.dataset.i; renderSrcs(); } };
+    $('#cpAddSrc').onclick=async()=>{ const f=await choosePhoto(); if(!f) return; let im; try{ im=await readImage(f); }catch(e){ return toast('この写真は読み込めませんでした'); }
+      C.srcs.push({im:im, th:rotCanvas(im,0,160).toDataURL('image/jpeg',0.6)}); C.cur=C.srcs.length-1; renderSrcs(); };
+    $('#cpCut').onclick=async()=>{
+      if(!C.srcs.length) return toast('先に「＋ 写真を追加」で元の写真を入れてください');
+      const cr=await cropper(C.srcs[C.cur].im,'字を切り出す(1文字、または1列ぶん)',4000); if(!cr) return;
+      const t=await ask('この切り抜きの文字(例: 三 ／ 1列まとめて切ったら 三山海外 のように続けて。空でもOK)',''); 
+      const im=new Image(); im.src=cr.data; try{ await im.decode(); }catch(e){ return toast('切り抜きに失敗しました'); }
+      const p={id:++C.uid,img:im,inv:C.inv,text:(t||'').trim(),fw:0.3,x:0.5,y:0.5,rt:0};
+      place(p,nextIdx()); C.pieces.push(p); C.sel=p; syncSel(); drawAll();
+    };
+    $('#cpAuto').onclick=()=>{ let idx=0; C.pieces.forEach(p=>{ idx=place(p,idx); }); drawAll(); syncSel(); };
+    $('#cpSz').oninput=e=>{ if(C.sel){ C.sel.fw=+e.target.value/100; drawAll(); } };
+    $('#cpRt').oninput=e=>{ if(C.sel){ C.sel.rt=+e.target.value; drawAll(); } };
+    $('#cpTxt').onclick=async()=>{ if(!C.sel) return; const t=await ask('この字の文字',C.sel.text||''); if(t!==null){ C.sel.text=t.trim(); } };
+    $('#cpFlip').onclick=()=>{ if(C.sel){ C.sel.inv=!C.sel.inv; drawAll(); } };
+    $('#cpDel').onclick=()=>{ if(C.sel){ C.pieces=C.pieces.filter(p=>p!==C.sel); C.sel=null; syncSel(); drawAll(); } };
+    const done=v=>{ window.removeEventListener('resize',layout); o.classList.add('hide'); o.innerHTML=''; res(v); };
+    $('#cpNo').onclick=async()=>{ if(C.pieces.length && !(await yes('作りかけのお手本をやめますか?'))) return; done(null); };
+    $('#cpSave').onclick=async()=>{
+      if(!C.pieces.length) return toast('字を切り出して追加してください');
+      const title=await ask('お手本の名前(例: 〇〇 条幅)',''); if(title===null) return;
+      const a=asp(), W=a<1?Math.round(2400*a):2400, H=a<1?2400:Math.round(2400/a), c=document.createElement('canvas'); c.width=Math.max(1,W); c.height=Math.max(1,H);
+      renderPaper(c.getContext('2d'),c.width,c.height,{});
+      /* 一文字ごとの枠(切り抜きの位置から作る) */
+      const M=0.05, L=C.L, N=C.N, cells=[], chars=[];
+      C.pieces.forEach(p=>{ const d=pdims(p), fh=p.fw*a*(d.h/d.w), top=p.y-fh/2, n=pieceN(p), cs=Array.from(p.text||'');
+        for(let k=0;k<n;k++){ const yc=top+(k+0.5)*fh/n, col=Math.max(0,Math.min(L-1,Math.floor(((1-p.x)-M)/(1-2*M)*L))), row=Math.max(0,Math.min(N-1,Math.floor((yc-M)/(1-2*M)*N))), idx=col*N+row;
+          cells[idx]={x0:p.x-p.fw/2,x1:p.x+p.fw/2,y0:top+k*fh/n,y1:top+(k+1)*fh/n}; chars[idx]=cs[k]||''; } });
+      for(let i=0;i<L*N;i++){ cells[i]=cells[i]||null; chars[i]=chars[i]||''; }
+      done({title:title, data:c.toDataURL('image/jpeg',0.88), thumb:thumbOf(c), config:{lines:L,per:N,dir:'v',start:0,end:100,cells:cells,chars:chars}});
+    };
+    window.addEventListener('resize',layout); layout();
+  });
+}
 async function addModel(){
   const f=await choosePhoto(); if(!f) return;
   const cr=await cropFile(f,'お手本をトリミング'); if(!cr) return;
@@ -698,6 +811,12 @@ const ACT = {
   async back(){ if(S.sub==='draw'&&D.dirty) await saveDraw(true); renderHome(); },
   async addUser(){ const n=await ask('なまえを入れてください',''); if(!n||!n.trim()) return; S.user=n.trim().slice(0,20); localStorage.setItem('josho_user',S.user); fillUsers(); S.model?afterUser():renderHome(); },
   addModel, addWork, recropModel, recropWork,
+  async composeModel(){
+    const r=await composeModel(); if(!r) return; busy(true,'とりこみちゅう…');
+    try{ const m=await gs('saveModel',{title:r.title||'お手本',imageData:r.data,thumb:r.thumb,config:r.config}); S.models.push(m); S.thumbs[m.imageId]=m.thumb; openModel(m.id); toast('お手本をつくりました'); }
+    catch(e){ toast('ほぞんできませんでした: '+(e.message||e)); }
+    busy(false);
+  },
   addResult(t){ addResultPhoto(t.dataset.w); },
   async rmResult(t){ if(await yes('この結果の写真を削除しますか?')){ const w=S.works.find(x=>x.id===t.dataset.w); try{ w.resultPhotos=await gs('removeResultPhoto',w.id,t.dataset.pid); rerenderResult(); }catch(e){ toast('削除できませんでした'); } } },
   zoom(t){ openPhoto(t.dataset.pid); },
